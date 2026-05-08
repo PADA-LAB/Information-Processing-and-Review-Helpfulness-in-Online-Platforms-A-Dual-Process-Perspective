@@ -114,12 +114,21 @@ def build_all_features(df, va_scores_path, text_col='Review_Text', title_col='Re
     return df
 
 if __name__ == "__main__":
+    
+    """
+    How to use:
+    1. Set 'RAW_DATA_PATH' and 'OUTPUT_PATH'.
+    2. Ensure 'VA_SCORES_PATH' points to your emotion-arousal mapping file.
+    3. Run this script to generate all cognitive processing features.
+    """
+    
     RAW_DATA_PATH = "../data/cleaned_data/audible_sample.csv"
-    VA_SCORES_PATH = "./emotion_va_scores.csv"
+    VA_SCORES_PATH = "./emotion_va_scores.csv" # Emotion mapping file
+    OUTPUT_PATH = "../data/processed_audible_sample.csv"
     
     if os.path.exists(RAW_DATA_PATH):
         df_raw = pd.read_csv(RAW_DATA_PATH)
         df_final = build_all_features(df_raw, VA_SCORES_PATH)
-        df_final.to_csv("../data/processed_audible_sample.csv", index=False)
+        df_final.to_csv(OUTPUT_PATH, index=False)
     else:
         print(f"Error: Raw data file not found at {RAW_DATA_PATH}")
