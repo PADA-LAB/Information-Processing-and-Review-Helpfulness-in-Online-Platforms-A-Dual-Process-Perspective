@@ -93,10 +93,41 @@ The repository is organized to ensure the full reproducibility of the multi-stag
 - **feature_engineering/**: Python scripts for comprehensive feature engineering.  
   Contains code for generating all research features from the original raw datasets.  
 
-- **data/**: Directory for datasets.  
-  Includes feature-engineered CSV files ready for latent construct modeling.  
-  Contains the Latent Scores exported from SmartPLS 4 for regression analysis.  
+- **data/**: Repository for all datasets used in the study.
+  - **cleaned data**: Cleaned CSV files prepared by removing missing entries, empty strings, and non-English reviews to ensure data quality.
+  - **latent data**: Construct scores (e.g., Systematic and Heuristic cues) extracted from SmartPLS 4 using the PLS-SEM algorithm, which serve as input for the final ZINB and Multilevel regression models.
 
 - **r_scripts/**: R scripts for statistical inference.  
   Implementation of Standard ZINB and Multilevel (Hierarchical) ZINB models.  
   Code for model comparison (BIC, Log-likelihood) and $R^2$ calculation.
+
+
+# 4. Technical Requirements
+
+## Prerequisites
+
+- **Python**: 3.9.12 (Tested version)  
+- **R**: 4.2 or higher (For statistical modeling via Multilevel ZINB)  
+
+---
+
+## Python Environment Setup
+
+We recommend using a virtual environment to manage dependencies and ensure reproducibility.
+
+```bash
+# 1. Create a virtual environment named 'Review_helpfulness'
+python -m venv Review_helpfulness
+
+# 2. Activate the virtual environment
+# Windows:
+.\Review_helpfulness\Scripts\activate
+
+# macOS/Linux:
+source Review_helpfulness/bin/activate
+
+# 3. Install required Python packages
+pip install -r requirements.txt
+
+# 4. Download NLTK stopwords
+python -c "import nltk; nltk.download('stopwords')"

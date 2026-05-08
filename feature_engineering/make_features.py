@@ -1,155 +1,125 @@
 import re
-import numpy as np
+import os
 import pandas as pd
-
-
-# =============================
-# 0) Depth (stopword 제거 후 단어 수)
-# =============================
+import numpy as np
+import torch
 import nltk
+import textstat
+from typing import List
 from nltk.corpus import stopwords
+from sklearn.feature_extraction.text import TfidfVectorizer
+from sklearn.decomposition import NMF
+from transformers import AutoTokenizer, AutoModelForSequenceClassification, pipeline
 
+# Setup NLTK Stopwords
 try:
     STOP_WORDS = set(stopwords.words("english"))
 except LookupError:
     nltk.download("stopwords")
     STOP_WORDS = set(stopwords.words("english"))
 
-def _tokenize_en(text: str) -> list[str]:
-    return re.findall(r"\b[a-z]+\b", (text or "").lower())
+# Load RoBERTa Model for Arousal Extraction
+MODEL_ID = "SamLowe/roberta-base-go_emotions"
+tokenizer = AutoTokenizer.from_pretrained(MODEL_ID)
+model = AutoModelForSequenceClassification.from_pretrained(MODEL_ID)
 
 def compute_depth(text: str) -> int:
-    tokens = _tokenize_en(text)
+    tokens = re.findall(r"\b[a-z]+\b", (str(text) or "").lower())
     return sum(1 for w in tokens if w not in STOP_WORDS)
 
-
-# =============================
-# 1) Breadth (NMF + KL, q=전체 리뷰 평균)
-#   Breadth_j = Σ p_ij * log10(p_ij / q_i)
-# =============================
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.decomposition import NMF
-
-def _row_normalize(mat: np.ndarray, eps: float = 1e-12) -> np.ndarray:
-    denom = np.clip(mat.sum(axis=1, keepdims=True), eps, None)
-    return mat / denom
-
-def _kl_divergence_log10(p: np.ndarray, q: np.ndarray, eps: float = 1e-10) -> float:
-    p = np.clip(p, eps, 1.0)
-    q = np.clip(q, eps, 1.0)
-    return float(np.sum(p * np.log10(p / q)))
-
-def compute_breadth_nmf_global_q(
-    df: pd.DataFrame,
-    text_col: str = "review_text",
-    n_topics: int = 10,
-    max_features: int = 5000,
-    random_state: int = 42,
-) -> pd.Series:
+def compute_breadth_nmf(df, text_col, n_topics=10):
     texts = df[text_col].fillna("").astype(str).values
-
-    vectorizer = TfidfVectorizer(stop_words="english", max_features=max_features)
+    vectorizer = TfidfVectorizer(stop_words="english", max_features=5000)
     X = vectorizer.fit_transform(texts)
+    
+    nmf = NMF(n_components=n_topics, random_state=42, init='nndsvd')
+    W = nmf.fit_transform(X)
+    
+    P = W / np.clip(W.sum(axis=1, keepdims=True), 1e-12, None)
+    q = P.mean(axis=0)
+    
+    # Calculate Breadth based on KL Divergence
+    breadth = [np.sum(P[i] * np.log10(np.clip(P[i]/q, 1e-10, None) + 1e-10)) for i in range(P.shape[0])]
+    return pd.Series(breadth, index=df.index)
 
-    nmf_model = NMF(n_components=n_topics, random_state=random_state)
-    W = nmf_model.fit_transform(X)  # (n_reviews, K)
+def calculate_arousal(emotion_results, va_df):
+    if not emotion_results: return None
+    weighted_arousal, total_weight = 0, 0
+    for emotion in emotion_results:
+        label, score = emotion['label'], emotion['score']
+        va_row = va_df[va_df['emotion'] == label]
+        if not va_row.empty:
+            arousal_val = va_row['arousal'].iloc[0]
+            if not pd.isna(arousal_val):
+                weighted_arousal += arousal_val * score
+                total_weight += score
+    return weighted_arousal / total_weight if total_weight > 0 else None
 
-    P = _row_normalize(W)           # p^(j)
-    q = P.mean(axis=0)              # q = average topic distribution across all reviews
+def build_all_features(df, va_scores_path, text_col='Review_Text', title_col='Review_Title', 
+                       rating_col='Rating', avg_rating_col='Average_Rating', 
+                       posted_col='Posted_Date', crawled_date='24-12-05'):
+    
+    print("Starting Feature Engineering Pipeline...")
+    va_df = pd.read_csv(va_scores_path)
+    device = 0 if torch.cuda.is_available() else -1
+    classifier = pipeline("text-classification", model=model, tokenizer=tokenizer, 
+                          device=device, top_k=None, function_to_apply="sigmoid", truncation=True)
 
-    breadth_vals = [_kl_divergence_log10(P[i], q) for i in range(P.shape[0])]
-    return pd.Series(breadth_vals, index=df.index, name="Breadth")
+    # 1. Systematic Cues & Text-based Heuristics
+    if text_col in df.columns:
+        print(f"- Processing Systematic Cues (Depth, Breadth, FRE, Arousal) using '{text_col}'...")
+        df['Depth'] = df[text_col].apply(compute_depth)
+        df['FRE'] = df[text_col].apply(lambda x: textstat.flesch_reading_ease(str(x)))
+        df['Breadth'] = compute_breadth_nmf(df, text_col)
+        
+        arousal_list = []
+        for text in df[text_col]:
+            if pd.isna(text) or str(text).strip() == "":
+                arousal_list.append(None)
+                continue
+            res = classifier(str(text)[:512]) 
+            arousal_list.append(calculate_arousal(res[0], va_df))
+        df['Arousal'] = arousal_list
+        df['ReviewLength'] = df[text_col].fillna("").str.len()
+    else:
+        print(f"Column '{text_col}' not found. Skipping Systematic Cues and ReviewLength.")
 
+    # 2. Title Length
+    if title_col in df.columns:
+        print(f"- Processing TitleLength using '{title_col}'...")
+        df['TitleLength'] = df[title_col].fillna("").str.len()
+    else:
+        print(f"Column '{title_col}' not found. Skipping TitleLength.")
 
-# =============================
-# 2) Readability (FRE)
-# =============================
-import textstat
+    # 3. Rating Deviation
+    if rating_col in df.columns and avg_rating_col in df.columns:
+        print(f"- Processing RatingDeviation using '{rating_col}' and '{avg_rating_col}'...")
+        df['RatingDeviation'] = (df[rating_col] - df[avg_rating_col]).abs()
+    else:
+        print(f"Column '{rating_col}' or '{avg_rating_col}' not found. Skipping RatingDeviation.")
 
-def compute_fre(text: str) -> float:
-    return float(textstat.flesch_reading_ease(text or ""))
-
-
-# =============================
-# 3) Rating Deviation (Average_Rating 컬럼 사용)
-#   RatingDeviation_j = |rating_j - Average_Rating|
-# =============================
-def compute_rating_deviation(df: pd.DataFrame, rating_col: str = "rating", avg_col: str = "Average_Rating") -> pd.Series:
-    return (df[rating_col] - df[avg_col]).abs().rename("RatingDeviation")
-
-
-# =============================
-# 4) Length features (문자 수)
-# =============================
-def compute_length_features(
-    df: pd.DataFrame,
-    text_col: str = "review_text",
-    title_col: str = "review_title",
-) -> pd.DataFrame:
-    out = pd.DataFrame(index=df.index)
-    out["ReviewLength"] = df[text_col].fillna("").astype(str).str.len()
-    out["TitleLength"] = df[title_col].fillna("").astype(str).str.len() if title_col in df.columns else np.nan
-    return out
-
-
-# =============================
-# 5) time_lapsed
-#   - Crawled_date를 고정 문자열로 채움
-#   - Posted_Date: format='%m-%d-%y'
-#   - Crawled_date: format='%y-%m-%d'
-#   - time_lapsed = (Crawled_date - Posted_Date).dt.days
-# =============================
-def compute_time_lapsed(
-    df: pd.DataFrame,
-    posted_col: str = "Posted_Date",
-    crawled_date_str: str = "24-12-05",
-) -> pd.Series:
-    posted = pd.to_datetime(df[posted_col], format="%m-%d-%y", errors="coerce")
-    crawled = pd.to_datetime(pd.Series([crawled_date_str] * len(df), index=df.index), format="%y-%m-%d", errors="coerce")
-    return (crawled - posted).dt.days.rename("time_lapsed")
-
-
-# =============================
-# 6) Feature 생성
-# =============================
-def build_features(
-    df: pd.DataFrame,
-    text_col: str = "review_text",
-    title_col: str = "review_title",
-    rating_col: str = "rating",
-    avg_rating_col: str = "Average_Rating",
-    posted_col: str = "Posted_Date",
-    crawled_date_str: str = "24-12-05",
-    n_topics: int = 10,
-    max_features: int = 5000,
-    random_state: int = 42,
-) -> pd.DataFrame:
-    feats = pd.DataFrame(index=df.index)
-
-    feats["Depth"] = df[text_col].fillna("").astype(str).apply(compute_depth)
-    feats["Breadth"] = compute_breadth_nmf_global_q(
-        df, text_col=text_col, n_topics=n_topics, max_features=max_features, random_state=random_state
-    )
-    feats["FRE"] = df[text_col].fillna("").astype(str).apply(compute_fre)
-
-
-    feats["RatingDeviation"] = compute_rating_deviation(df, rating_col=rating_col, avg_col=avg_rating_col)
-    feats = pd.concat([feats, compute_length_features(df, text_col=text_col, title_col=title_col)], axis=1)
-
+	# 4. Time Lapsed (Recency)
     if posted_col in df.columns:
-        feats["time_lapsed"] = compute_time_lapsed(
-            df, posted_col=posted_col, crawled_date_str=crawled_date_str
-        )
+        print(f"- Processing Time_Lapsed (Recency) using '{posted_col}'...")
+        
+        posted = pd.to_datetime(df[posted_col], errors='coerce')
+        
+        crawled = pd.to_datetime(crawled_date, format="%y-%m-%d")
+        
+        df['Time_Lapsed'] = (crawled - posted).dt.days
+    else:
+        print(f"Column '{posted_col}' not found. Skipping Time_Lapsed.")
 
-    return feats
+    print("Pipeline execution completed.")
+    return df
 
-
-# =============================
-# 사용 예시
-# =============================
-# features_df = build_features(
-#     df,
-#     crawled_date_str="24-12-05",
-#     n_topics=10,
-# )
-# df = pd.concat([df, features_df], axis=1)
+if __name__ == "__main__":
+    RAW_DATA_PATH = "../data/cleaned_data/audible_sample.csv"
+    VA_SCORES_PATH = "./emotion_va_scores.csv"
+    
+    if os.path.exists(RAW_DATA_PATH):
+        df_raw = pd.read_csv(RAW_DATA_PATH)
+        df_final = build_all_features(df_raw, VA_SCORES_PATH)
+        df_final.to_csv("../data/processed_audible_sample.csv", index=False)
+    else:
+        print(f"Error: Raw data file not found at {RAW_DATA_PATH}")
