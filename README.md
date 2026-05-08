@@ -109,8 +109,6 @@ The repository is organized to ensure the full reproducibility of the multi-stag
 - **Python**: 3.9.12 (Tested version)  
 - **R**: 4.2 or higher (For statistical modeling via Multilevel ZINB)  
 
----
-
 ## Python Environment Setup
 
 We recommend using a virtual environment to manage dependencies and ensure reproducibility.
