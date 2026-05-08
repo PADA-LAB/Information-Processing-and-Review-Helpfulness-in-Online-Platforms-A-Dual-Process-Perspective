@@ -2,7 +2,7 @@
 
 This repository contains the official implementation for the research project analyzing and predicting **Review Helpfulness** through the lens of **Dual-Process Theory**. The study distinguishes consumer cognitive processes into **Systematic** and **Heuristic** cues to analyze how their influence varies across platform types (**Product vs. Service**) and offering forms (**Tangible vs. Intangible**).
 
----
+
 
 # 1. Project Summary
 
@@ -20,7 +20,7 @@ The framework models review helpfulness as a two-stage cognitive process:
 - **Heuristic cues** primarily influence **review visibility** (gatekeeping stage)
 - **Systematic cues** determine **evaluative judgments** after exposure
 
----
+
 
 ## Methodology
 
@@ -42,13 +42,13 @@ Validated using approximately **400,000 reviews** from:
 - Audible
 - Coursera
 
----
+
 
 # 2. System Architecture
 
 The research models review characteristics through two distinct cognitive processing routes:
 
----
+
 
 ## (1) Systematic Processing (System 2)
 
@@ -69,7 +69,6 @@ The research models review characteristics through two distinct cognitive proces
 - Computes **Arousal scores**
 - Lower emotional intensity implies higher analytical credibility
 
----
 
 ## (2) Heuristic Processing (System 1)
 
@@ -85,7 +84,7 @@ The research models review characteristics through two distinct cognitive proces
 - Captures temporal visibility bias
 - Measures review age relative to data collection time
 
----
+
 
 # 3. Repository Structure
 
